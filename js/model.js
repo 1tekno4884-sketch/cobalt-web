@@ -57,8 +57,80 @@ export function normTask(o) {
   if (o.doneAt != null) t.doneAt = Number(o.doneAt);
   if (o.dueMin != null) t.dueMin = Math.min(1439, Math.max(0, Number(o.dueMin)));
   t.u = Number(o.u ?? t.createdAt);
+  // Update 5 (optional): tags, checklist sub-tasks, project/list
+  const tags = Array.isArray(o.tags) ? [...new Set(o.tags.map((x) => String(x).trim().toLowerCase()).filter(Boolean))] : [];
+  if (tags.length) t.tags = tags;
+  const sub = Array.isArray(o.sub) ? o.sub.map(normSub).filter((x) => x.t) : [];
+  if (sub.length) t.sub = sub;
+  const proj = String(o.proj ?? "").trim().slice(0, 100);
+  if (proj) t.proj = proj;
   return t;
 }
+const normSub = (x) => ({ t: String(x?.t ?? "").slice(0, 500), d: !!x?.d });
+
+// ------------------------------------------------------------------ habits + notes (Update 5; Planner.kt)
+export function normHabit(o) {
+  const h = {
+    id: Number(o.id), name: String(o.name ?? "").slice(0, 200), emoji: String(o.emoji ?? "").slice(0, 8),
+    color: Math.min(COLORS.length - 1, Math.max(0, Number(o.color ?? 0) | 0)),
+    days: [...new Set(ints(o.days))].filter((d) => d >= 1 && d <= 7).sort((a, b) => a - b),
+    goal: Math.min(7, Math.max(0, Number(o.goal ?? 0) | 0)),
+    done: [...new Set(ints(o.done))].sort((a, b) => a - b),
+    created: Number(o.created ?? 0),
+  };
+  h.u = Number(o.u ?? h.created);
+  return h;
+}
+export function normNote(o) {
+  const n = {
+    id: Number(o.id), title: String(o.title ?? "").slice(0, 300), body: String(o.body ?? "").slice(0, 20000),
+    items: Array.isArray(o.items) ? o.items.map(normSub).filter((x) => x.t) : [],
+    pin: !!o.pin, color: Math.min(COLORS.length - 1, Math.max(0, Number(o.color ?? 0) | 0)), created: Number(o.created ?? 0),
+  };
+  n.u = Number(o.u ?? n.created);
+  return n;
+}
+const isoOf = (day) => isoDow(day);
+export const habitScheduled = (h, day) => h.goal > 0 || !h.days.length || h.days.includes(isoOf(day));
+const weekStartOf = (day) => day - (isoOf(day) - 1);
+const weekCount = (h, ws) => { let n = 0; for (let i = 0; i < 7; i++) if (h.done.includes(ws + i)) n++; return n; };
+/** Consecutive scheduled days (daily) / goal-meeting weeks (weekly) ending today; an open today doesn't break it. */
+export function habitStreak(h, td = today()) {
+  let n = 0;
+  if (h.goal > 0) {
+    let w = weekStartOf(td);
+    if (weekCount(h, w) >= h.goal) n++;
+    w -= 7;
+    while (n < 1000 && w > td - 3700 && weekCount(h, w) >= h.goal) { n++; w -= 7; }
+    return n;
+  }
+  const done = new Set(h.done);
+  let d = td;
+  if (!done.has(d)) d--;
+  for (let g = 0; g < 4000; g++) {
+    if (!habitScheduled(h, d)) { d--; continue; }
+    if (!done.has(d)) break;
+    n++; d--;
+  }
+  return n;
+}
+export function habitBest(h, td = today()) {
+  if (!h.done.length) return 0;
+  const done = new Set(h.done);
+  let best = 0, run = 0;
+  if (h.goal > 0) {
+    for (let w = weekStartOf(h.done[0]); w <= td; w += 7) {
+      if (weekCount(h, w) >= h.goal) { run++; best = Math.max(best, run); } else if (w !== weekStartOf(td)) run = 0;
+    }
+    return best;
+  }
+  for (let d = h.done[0]; d <= td; d++) {
+    if (!habitScheduled(h, d)) continue;
+    if (done.has(d)) { run++; best = Math.max(best, run); } else if (d !== td) run = 0;
+  }
+  return best;
+}
+export const habitWeek = (h, td = today()) => weekCount(h, weekStartOf(td));
 
 /** Next due day strictly after max(due, today), following the repeat rule (Task.nextDue). */
 export function nextDue(t, td = today()) {
@@ -148,7 +220,7 @@ export function occurrences(e, from, to, limit = 500) {
 
 // ------------------------------------------------------------------ doc + merge (Merge.kt)
 export const TOMB_DAYS = 90;
-export const emptyDoc = () => ({ format: 1, tasks: [], events: [], tomb: {} });
+export const emptyDoc = () => ({ format: 1, tasks: [], events: [], habits: [], notes: [], tomb: {} });
 
 export function normDoc(o) {
   if (!o || typeof o !== "object") return emptyDoc();
@@ -156,7 +228,7 @@ export function normDoc(o) {
   const tomb = {};
   for (const [k, v] of Object.entries(o.tomb ?? {})) tomb[k] = Number(v);
   const safe = (arr, f) => (Array.isArray(arr) ? arr : []).flatMap((x) => { try { const r = f(x); return Number.isFinite(r.id) ? [r] : []; } catch { return []; } });
-  return { format: 1, tasks: safe(o.tasks, normTask), events: safe(o.events, normEvent), tomb };
+  return { format: 1, tasks: safe(o.tasks, normTask), events: safe(o.events, normEvent), habits: safe(o.habits, normHabit), notes: safe(o.notes, normNote), tomb };
 }
 
 function prune(doc, now) {
@@ -171,6 +243,7 @@ function sameMap(a, b) { if (a.size !== b.size) return false; for (const [k, v] 
 export function same(a, b) {
   const ta = Object.entries(a.tomb), tb = b.tomb;
   return sameMap(uMap(a.tasks), uMap(b.tasks)) && sameMap(uMap(a.events), uMap(b.events)) &&
+    sameMap(uMap(a.habits ?? []), uMap(b.habits ?? [])) && sameMap(uMap(a.notes ?? []), uMap(b.notes ?? [])) &&
     ta.length === Object.keys(tb).length && ta.every(([k, v]) => tb[k] === v);
 }
 
@@ -181,18 +254,20 @@ export function merge(local, remote, now = Date.now()) {
   for (const k of new Set([...Object.keys(local.tomb), ...Object.keys(remote.tomb)])) {
     tomb[k] = Math.max(local.tomb[k] ?? -Infinity, remote.tomb[k] ?? -Infinity);
   }
+  const hasExtras = (x) => x.tags?.length || x.sub?.length || x.proj;
   const pick = (prefix, l, r) => {
     const lm = new Map(l.map((x) => [x.id, x])), rm = new Map(r.map((x) => [x.id, x]));
     const out = [];
     for (const id of new Set([...lm.keys(), ...rm.keys()])) {
       const a = lm.get(id), b = rm.get(id);
       // same edit but an older client (Cobalt 1.2) dropped fields it didn't know (e.g. loc): keep the richer copy
-      const win = !a ? b : !b ? a : a.u > b.u ? a : a.u === b.u && a.loc && !b.loc ? a : b;
+      const win = !a ? b : !b ? a : a.u > b.u ? a : a.u === b.u && ((a.loc && !b.loc) || (hasExtras(a) && !hasExtras(b))) ? a : b;
       if (win.u > (tomb[`${prefix}:${id}`] ?? -Infinity)) out.push(win);
     }
     return out;
   };
-  const doc = prune({ format: 1, tasks: pick("t", local.tasks, remote.tasks), events: pick("e", local.events, remote.events), tomb }, now);
+  const doc = prune({ format: 1, tasks: pick("t", local.tasks, remote.tasks), events: pick("e", local.events, remote.events),
+    habits: pick("h", local.habits ?? [], remote.habits ?? []), notes: pick("n", local.notes ?? [], remote.notes ?? []), tomb }, now);
   return { doc, changedLocal: !same(doc, local), needPush: !same(doc, remote) };
 }
 
@@ -205,7 +280,7 @@ export function addTask(doc, f, now = Date.now()) {
   const due = repeat !== "None" && f.due == null ? today() : f.due ?? null;
   const t = normTask({ id: newId(doc.tasks), title: (f.title ?? "").trim(), note: (f.note ?? "").trim(), priority: f.priority ?? 1,
     due, done: false, createdAt: now, repeat, repeatDays: repeat === "Custom" ? f.repeatDays ?? [] : [],
-    dueMin: due == null ? null : f.dueMin ?? null, u: now });
+    dueMin: due == null ? null : f.dueMin ?? null, tags: f.tags, sub: f.sub, proj: f.proj, u: now });
   return { ...doc, tasks: [...doc.tasks, t] };
 }
 export function updateTask(doc, t, now = Date.now()) {
@@ -217,6 +292,7 @@ export function toggleTask(doc, id, now = Date.now()) {
   if (!t.done && t.repeat !== "None") {
     const doneCopy = normTask({ ...t, id: newId(doc.tasks), done: true, doneAt: now, repeat: "None", repeatDays: [], createdAt: now, u: now });
     const next = { ...t, due: nextDue(t), u: now };
+    if (t.sub) next.sub = t.sub.map((x) => ({ ...x, d: false }));
     return { ...doc, tasks: [...doc.tasks.map((x) => (x.id === id ? next : x)), doneCopy] };
   }
   return { ...doc, tasks: doc.tasks.map((x) => {
@@ -237,6 +313,40 @@ export function clearCompleted(doc, now = Date.now()) {
   let d = { ...doc, tasks: doc.tasks.filter((x) => !x.done) };
   for (const t of doc.tasks) if (t.done) d = withTomb(d, `t:${t.id}`, now);
   return d;
+}
+
+export function saveHabit(doc, h, now = Date.now()) {
+  const id = h.id ? h.id : newId(doc.habits);
+  const saved = normHabit({ ...h, id, name: (h.name ?? "").trim(), created: h.created || now, u: now });
+  const exists = doc.habits.some((x) => x.id === id);
+  return withoutTomb({ ...doc, habits: exists ? doc.habits.map((x) => (x.id === id ? saved : x)) : [...doc.habits, saved] }, `h:${id}`);
+}
+export function toggleHabit(doc, id, day = today(), now = Date.now()) {
+  const h = doc.habits.find((x) => x.id === id);
+  if (!h) return doc;
+  return saveHabit(doc, { ...h, done: h.done.includes(day) ? h.done.filter((d) => d !== day) : [...h.done, day] }, now);
+}
+export function deleteHabit(doc, id, now = Date.now()) {
+  if (!doc.habits.some((x) => x.id === id)) return doc;
+  return withTomb({ ...doc, habits: doc.habits.filter((x) => x.id !== id) }, `h:${id}`, now);
+}
+export function restoreHabit(doc, h, now = Date.now()) {
+  const d = doc.habits.some((x) => x.id === h.id) ? doc : { ...doc, habits: [...doc.habits, { ...h, u: now }] };
+  return withoutTomb(d, `h:${h.id}`);
+}
+export function saveNote(doc, n, now = Date.now()) {
+  const id = n.id ? n.id : newId(doc.notes);
+  const saved = normNote({ ...n, id, created: n.created || now, u: now });
+  const exists = doc.notes.some((x) => x.id === id);
+  return withoutTomb({ ...doc, notes: exists ? doc.notes.map((x) => (x.id === id ? saved : x)) : [...doc.notes, saved] }, `n:${id}`);
+}
+export function deleteNote(doc, id, now = Date.now()) {
+  if (!doc.notes.some((x) => x.id === id)) return doc;
+  return withTomb({ ...doc, notes: doc.notes.filter((x) => x.id !== id) }, `n:${id}`, now);
+}
+export function restoreNote(doc, n, now = Date.now()) {
+  const d = doc.notes.some((x) => x.id === n.id) ? doc : { ...doc, notes: [...doc.notes, { ...n, u: now }] };
+  return withoutTomb(d, `n:${n.id}`);
 }
 
 export function saveEvent(doc, e, now = Date.now()) {

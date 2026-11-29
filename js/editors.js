@@ -10,6 +10,9 @@ const dayToggles = (name, days) => `<div class="days">${[1, 2, 3, 4, 5, 6, 7].ma
 const repeatChips = (value) => `<div class="chips wrap" role="radiogroup">${M.REPEATS.map(([v, l]) =>
   `<label class="chip"><input type="radio" name="repeat" value="${v}" ${v === value ? "checked" : ""}><span>${esc(l)}</span></label>`).join("")}</div>`;
 
+const subRow = (x) => `<div class="sub-row"><input type="checkbox" ${x.d ? "checked" : ""} aria-label="Done"><input type="text" value="${esc(x.t)}" maxlength="500" placeholder="Sub-task" autocomplete="off"><button type="button" class="icon-btn" data-rm-sub aria-label="Remove sub-task">${icon("close")}</button></div>`;
+export const readSubs = (root) => $$(".sub-row", root).map((r) => ({ t: $("input[type=text]", r).value.trim(), d: $("input[type=checkbox]", r).checked })).filter((x) => x.t);
+
 // ------------------------------------------------------------------ task
 export function taskEditor(task = null, defaults = {}) {
   const td = M.today();
@@ -36,6 +39,14 @@ export function taskEditor(task = null, defaults = {}) {
         <div data-custom ${t.repeat === "Custom" ? "" : "hidden"}>${dayToggles("rd", t.repeatDays)}</div>
         <p class="hint" data-repeat-hint></p>
       </fieldset>
+      <fieldset><legend>Sub-tasks</legend>
+        <div data-subs>${(t.sub ?? []).map((x) => subRow(x)).join("")}</div>
+        <button type="button" class="btn text" data-add-sub>${icon("add")} Add sub-task</button>
+      </fieldset>
+      <div class="row gap">
+        <label class="field grow"><span>Project</span><input name="proj" value="${esc(t.proj ?? "")}" maxlength="100" placeholder="e.g. home" autocomplete="off"></label>
+        <label class="field grow"><span>Tags</span><input name="tags" value="${esc((t.tags ?? []).map((x) => "#" + x).join(" "))}" maxlength="200" placeholder="#errands #urgent" autocomplete="off"></label>
+      </div>
       <div class="actions">
         ${task ? `<button type="button" class="btn danger-text" data-delete>${icon("del")} Delete</button>` : ""}
         <span class="grow"></span>
@@ -58,6 +69,8 @@ export function taskEditor(task = null, defaults = {}) {
     if (b.dataset.due === "none") { f.dueMin.value = ""; const n = $('input[name=repeat][value="None"]', f); n.checked = true; }
     sync();
   }));
+  $("[data-add-sub]", f).addEventListener("click", () => { $("[data-subs]", f).insertAdjacentHTML("beforeend", subRow({ t: "", d: false })); $$("[data-subs] input[type=text]", f).at(-1).focus(); });
+  f.addEventListener("click", (e) => { const r = e.target.closest("[data-rm-sub]"); if (r) r.closest(".sub-row").remove(); });
   f.addEventListener("input", sync);
   f.addEventListener("change", (e) => {
     if (e.target.name === "repeat" && e.target.value !== "None" && !f.due.value) f.due.value = M.toIso(td);
@@ -74,7 +87,9 @@ export function taskEditor(task = null, defaults = {}) {
     const repeat = f.repeat.value;
     const rd = repeat === "Custom" ? $$("input[name=rd]:checked", f).map((x) => +x.value) : [];
     const fields = { title: f.ttl.value.trim(), note: f.note.value.trim(), priority: +f.priority.value, due, repeat,
-      repeatDays: repeat === "Custom" && !rd.length ? [M.isoDow(due ?? td)] : rd, dueMin: due == null ? null : M.hhmmToMin(f.dueMin.value) };
+      repeatDays: repeat === "Custom" && !rd.length ? [M.isoDow(due ?? td)] : rd, dueMin: due == null ? null : M.hhmmToMin(f.dueMin.value),
+      tags: f.tags.value.split(/[\s,]+/).map((x) => x.replace(/^#/, "").toLowerCase()).filter(Boolean), proj: f.proj.value.trim().replace(/^@/, ""),
+      sub: readSubs(f) };
     if (!fields.title) { e.preventDefault(); return; }
     if (!task) edit((doc) => M.addTask(doc, fields));
     else edit((doc) => {
@@ -83,6 +98,9 @@ export function taskEditor(task = null, defaults = {}) {
       const upd = { ...cur, ...fields, due: due ?? (repeat !== "None" ? td : undefined) };
       if (upd.due == null) { delete upd.due; delete upd.dueMin; }
       if (upd.dueMin == null) delete upd.dueMin;
+      if (!upd.tags?.length) delete upd.tags;
+      if (!upd.sub?.length) delete upd.sub;
+      if (!upd.proj) delete upd.proj;
       return M.updateTask(doc, upd);
     });
   });

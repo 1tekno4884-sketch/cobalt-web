@@ -14,6 +14,9 @@ export const S = {
   weekStart: pref.get("weekStart", 1),   // 1 = Monday, 7 = Sunday
   cal: { mode: pref.get("calMode", "month"), cursor: null, selected: null },
   taskFilter: "Active",
+  taskScope: null,
+  quickText: "",
+  q: "",
 };
 
 const hooks = { render: () => {}, changed: () => {} };

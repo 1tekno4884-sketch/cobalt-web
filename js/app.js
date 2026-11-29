@@ -7,6 +7,10 @@ import { S, setHooks, render } from "./state.js";
 import { $, $$, esc, icon, MARK, toast, ago, choose, reduceMotion } from "./dom.js";
 import { renderTasks } from "./tasks.js";
 import { renderCalendar } from "./calendar.js";
+import { renderHabits } from "./habits.js";
+import { renderNotes } from "./notes.js";
+import { renderSearch } from "./search.js";
+import * as X from "./export.js";
 
 const app = $("#app");
 const browser = (() => {
@@ -185,7 +189,7 @@ async function signOut() {
 }
 
 // ------------------------------------------------------------------ shell
-const NAV = [["tasks", "Tasks", "tasks"], ["calendar", "Calendar", "calendar"], ["account", "Account", "account"]];
+const NAV = [["tasks", "Tasks", "tasks"], ["habits", "Habits", "fire"], ["notes", "Notes", "note"], ["calendar", "Calendar", "calendar"], ["search", "Search", "search"], ["account", "Account", "account"]];
 
 function draw() {
   if (!S.sess) return signInScreen();
@@ -224,6 +228,9 @@ function draw() {
   const scroll = view.scrollTop;
   view.dataset.route = S.route;
   if (S.route === "calendar") renderCalendar(view);
+  else if (S.route === "habits") renderHabits(view);
+  else if (S.route === "notes") renderNotes(view);
+  else if (S.route === "search") renderSearch(view);
   else if (S.route === "account") renderAccount(view);
   else renderTasks(view);
   view.scrollTop = scroll;
@@ -240,7 +247,7 @@ function cycleTheme() {
 function renderAccount(root) {
   const s = S.sess;
   const nT = S.doc.tasks.filter((t) => !t.done).length, nE = S.doc.events.length;
-  const counts = `${nT} open task${nT === 1 ? "" : "s"} · ${nE} event${nE === 1 ? "" : "s"}`;
+  const counts = `${nT} open task${nT === 1 ? "" : "s"} · ${nE} event${nE === 1 ? "" : "s"} · ${S.doc.habits.length} habit${S.doc.habits.length === 1 ? "" : "s"} · ${S.doc.notes.length} note${S.doc.notes.length === 1 ? "" : "s"}`;
   root.innerHTML = `
     <div class="page-head"><h1>Account</h1></div>
     <section class="card account-card">
@@ -275,6 +282,11 @@ function renderAccount(root) {
         <select name="ws">${[[1, "Monday"], [7, "Sunday"], [6, "Saturday"]].map(([v, l]) => `<option value="${v}" ${S.weekStart === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
     </section>
     <section class="card">
+      <h2 class="sec">${icon("sync")} Export</h2>
+      <p class="muted small">Download your data: everything as JSON (same format as the app's backup), tasks as CSV, or calendar + tasks as ICS for any calendar app.</p>
+      <div class="row gap wrap"><button class="btn tonal" data-export="json">Backup JSON</button><button class="btn tonal" data-export="csv">Tasks CSV</button><button class="btn tonal" data-export="ics">Calendar ICS</button></div>
+    </section>
+    <section class="card">
       <h2 class="sec">${icon("lock")} Privacy</h2>
       <p class="muted small">Cobalt encrypts your tasks and calendar in this browser with a key made from your password (PBKDF2, 200 000 rounds, AES-256-GCM). The server only stores ciphertext. Your phone keeps the real copy of your data.</p>
       <div class="row gap wrap">
@@ -283,6 +295,7 @@ function renderAccount(root) {
       </div>
     </section>
     <p class="muted small center">Cobalt web ${VERSION}${IS_LIVE ? "" : ` · ${esc(API_URL)}`}</p>`;
+  $$("[data-export]", root).forEach((b) => b.addEventListener("click", () => X.download(b.dataset.export, S.doc)));
   $("[data-sync-now]", root)?.addEventListener("click", () => syncNow({ quiet: false }).then(() => toast("Synced")).catch(() => {}));
   $("[data-resign]", root)?.addEventListener("click", () => signInScreen({ msg: "Your session ended. Sign in again to keep syncing." }));
   const restyle = () => { applyTheme(); draw(); };
@@ -315,7 +328,10 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "n") $(".fab")?.click();
   else if (e.key === "t" && S.route === "calendar") $("[data-today]")?.click();
   else if (e.key === "1") location.hash = "#/tasks";
-  else if (e.key === "2") location.hash = "#/calendar";
+  else if (e.key === "2") location.hash = "#/habits";
+  else if (e.key === "3") location.hash = "#/notes";
+  else if (e.key === "4") location.hash = "#/calendar";
+  else if (e.key === "/") { e.preventDefault(); location.hash = "#/search"; }
 });
 
 (async function boot() {

@@ -1,11 +1,11 @@
 // Cobalt web service worker — caches the app shell only (HTML, CSS, JS, icons) so it opens fast, works offline and
 // installs as a PWA. It never stores API responses: those are on another origin and pass straight through.
 // Your data is cached separately, encrypted, in IndexedDB (js/store.js).
-const VERSION = "cobalt-shell-v2";   // cache key (bump when shell files change), not the app version
+const VERSION = "cobalt-shell-v3";   // cache key (bump when shell files change), not the app version
 const SHELL = [
-  "./", "index.html", "style.css", "config.js", "manifest.webmanifest",
+  "./", "index.html", "xmas.js", "style.css", "config.js", "manifest.webmanifest",
   "js/app.js", "js/state.js", "js/store.js", "js/dom.js", "js/model.js", "js/crypto.js", "js/vault.js",
-  "js/tasks.js", "js/calendar.js", "js/editors.js",
+  "js/tasks.js", "js/calendar.js", "js/editors.js", "js/habits.js", "js/notes.js", "js/search.js", "js/export.js", "js/quickadd.js",
   "icons/icon.svg", "icons/icon-192.png", "icons/icon-512.png", "icons/maskable-512.png", "icons/apple-touch-icon.png",
 ];
 
